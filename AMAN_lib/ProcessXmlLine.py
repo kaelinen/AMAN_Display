@@ -203,7 +203,7 @@ class ProcessXmlLine():
 
             terminated = element.find('./terminateFlightPlanData', NAMESPACES)
             
-            if terminated or is_terminated == 'true':
+            if terminated is not None or is_terminated == 'true':
                 fill_sequence(TERMINATED, identifier, callsign, 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A', 'N/A')
                 return
 
