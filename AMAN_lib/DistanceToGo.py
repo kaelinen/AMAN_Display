@@ -1,4 +1,6 @@
-"""Conservative ETO-interpolated predicted DTG for AMAN-CH. Python >=3.6."""
+"""ETO-interpolated predicted distance to runway, with interpolation-fix diagnostics.
+Python 3.6 compatible. No surveillance position is inferred.
+"""
 import math
 import re
 from datetime import datetime, timezone
@@ -8,7 +10,6 @@ EARTH_NM = 3440.065
 
 
 def blocks(text, kind):
-    """Extract balanced named adaptation blocks, ignoring comments."""
     text = re.sub(r'(?m)#.*$', '', text)
     start = re.compile(r'\b' + re.escape(kind) + r'\s*\{')
     offset = 0
@@ -118,16 +119,13 @@ class DistanceToGo(object):
             old = self.flights.get(identifier)
             if old is not None and message_time < old[0]:
                 continue
-            # Explicit route changes invalidate an old prediction, even when
-            # this incremental update does not carry new ETO anchors.
             if old is not None and ((runway and runway != old[1]) or (star and star != old[2])):
                 self.flights.pop(identifier, None)
-                old = None
             if runway and star and len(anchors) >= 2:
                 self.flights[identifier] = (message_time, runway, star, anchors)
 
     def estimate(self, identifier, now=None):
-        """Return (NM or None, reason). Only interpolate between ETO anchors."""
+        """Return (DTG_NM or None, status); status includes active ETO fix pair."""
         if now is None:
             now = datetime.now(timezone.utc)
         state = self.flights.get(identifier)
@@ -146,21 +144,25 @@ class DistanceToGo(object):
         remaining = [0.0] * len(route)
         for i in range(len(route) - 2, -1, -1):
             remaining[i] = remaining[i + 1] + great_circle(self.coords[route[i]], self.coords[route[i + 1]])
-        # Require unambiguous fix matches; do not guess across repeated fixes.
         values = []
         for name, when in anchors:
             matches = [i for i, fix in enumerate(route) if fix == name]
             if len(matches) != 1:
                 return None, 'ANCHOR_MISMATCH'
-            values.append((when, matches[0], remaining[matches[0]]))
+            values.append((when, matches[0], remaining[matches[0]], name))
         if any(values[i + 1][0] <= values[i][0] or values[i + 1][1] <= values[i][1]
                for i in range(len(values) - 1)):
             return None, 'INVALID_ETOS'
-        for (t0, idx0, d0), (t1, idx1, d1) in zip(values, values[1:]):
+        for (t0, idx0, d0, name0), (t1, idx1, d1, name1) in zip(values, values[1:]):
             if t0 <= now <= t1:
                 ratio = (now - t0).total_seconds() / (t1 - t0).total_seconds()
                 label = 'PRED' if age <= self.max_age_seconds else 'OLD_PRED'
-                return round(d0 + ratio * (d1 - d0), 1), '{} age={}s'.format(label, int(max(0, age)))
+                # Keep the existing (value, status) interface: DisplayAMAN
+                # already prints the status for every numeric DTG.
+                status = '{} age={}s {}->{} ({}->RWY {}={:.1f}NM)'.format(
+                    label, int(max(0, age)), name0, name1,
+                    name1, runway, d1)
+                return round(d0 + ratio * (d1 - d0), 1), status
         if now < values[0][0]:
             return None, 'BEFORE_FIRST_ETO'
         return None, 'AFTER_LAST_ETO'
