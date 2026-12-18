@@ -2,7 +2,8 @@ class DisplayAMAN():
     def __init__(self):
         pass
         
-    def display_screen(self, result_basics, systemstatus_entries, command_entries, sequence_entries, strategy_entries, separation_entries):
+    def display_screen(self, result_basics, systemstatus_entries, command_entries, sequence_entries, strategy_entries, separation_entries, dtg_values=None):
+        dtg_values = dtg_values or {}
         print(result_basics)
 
         # Print System Status
@@ -49,6 +50,7 @@ class DisplayAMAN():
         print(''.join('-' for x in range(1,141)))
 
         ## Stelle NUR die ersten 20 (in der Liste die letzten 20ig) Werte dar (bereits vorher sortier)
+        print('DTG_PRED [NM] / status shown at right of each flight row')
         for line in sequence_entries[-50:]:
             print("{:<8} | {:<3} | {:<5} | {:<8} | {:<12} | {:<17}  | {:<20}  | {:<7} | {:<5} | {:<8} | {:<8} | {:<8} |".format(
                 line['order'][11:19], 
@@ -63,6 +65,8 @@ class DisplayAMAN():
                 line['tto_iaf'][11:19],
                 line['eto_iaf'][11:19],
                 line['man_rwy_time'][11:19]
+                ) + ' | DTG_PRED: {}'.format(
+                    ('{:.1f} NM'.format(dtg_values[line['identifier']][0]) if dtg_values.get(line['identifier'], (None,))[0] is not None else 'N/A (' + dtg_values.get(line['identifier'], (None, 'NO_DATA'))[1] + ')')
                 ))
 
         ## Print Airport Strategy Changes:
