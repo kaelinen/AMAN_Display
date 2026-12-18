@@ -88,6 +88,7 @@ class DistanceToGo(object):
         self.coords = load_navpoints(paths['navpoints'])
         self.max_age_seconds = max_age_seconds
         self.flights = {}
+        self.last_aman_update = {}
 
     def ingest(self, root):
         message_time = timestamp(root.get('messageTime'))
@@ -97,6 +98,8 @@ class DistanceToGo(object):
             identifier = flight.findtext('./projectSequenceData/FlightIdentifier') or flight.findtext('./projectFlightData/FlightIdentifier')
             if not identifier:
                 continue
+            if message_time >= self.last_aman_update.get(identifier, message_time):
+                self.last_aman_update[identifier] = message_time
             terminated = flight.get('isTerminated') == 'true' or flight.find('terminateFlightPlanData') is not None
             desequenced = flight.find('./arrivalSequenceData/arrivalStatus/' + BASE + 'deSequenced')
             if terminated or (desequenced is not None and desequenced.text == 'true'):
@@ -112,10 +115,16 @@ class DistanceToGo(object):
                 when = timestamp(fix.findtext('./eto/' + BASE + 'time'))
                 if when is not None and fix.get('name'):
                     anchors.append((fix.get('name'), when))
+            old = self.flights.get(identifier)
+            if old is not None and message_time < old[0]:
+                continue
+            # Explicit route changes invalidate an old prediction, even when
+            # this incremental update does not carry new ETO anchors.
+            if old is not None and ((runway and runway != old[1]) or (star and star != old[2])):
+                self.flights.pop(identifier, None)
+                old = None
             if runway and star and len(anchors) >= 2:
-                old = self.flights.get(identifier)
-                if old is None or message_time >= old[0]:
-                    self.flights[identifier] = (message_time, runway, star, anchors)
+                self.flights[identifier] = (message_time, runway, star, anchors)
 
     def estimate(self, identifier, now=None):
         """Return (NM or None, reason). Only interpolate between ETO anchors."""
@@ -126,8 +135,8 @@ class DistanceToGo(object):
             return None, 'NO_TRAJECTORY'
         updated, runway, star, anchors = state
         age = (now - updated).total_seconds()
-        if age < -5 or age > self.max_age_seconds:
-            return None, 'STALE'
+        if age < -5:
+            return None, 'FUTURE_TIMESTAMP'
         feeder = star.rsplit('-', 1)[-1]
         route = self.routes.get(feeder + '-' + runway)
         if not route or any(x in ('VECT', 'ORBIT') for x in route):
@@ -150,5 +159,8 @@ class DistanceToGo(object):
         for (t0, idx0, d0), (t1, idx1, d1) in zip(values, values[1:]):
             if t0 <= now <= t1:
                 ratio = (now - t0).total_seconds() / (t1 - t0).total_seconds()
-                return round(d0 + ratio * (d1 - d0), 1), 'PRED'
-        return None, 'OUTSIDE_ETOS'
+                label = 'PRED' if age <= self.max_age_seconds else 'OLD_PRED'
+                return round(d0 + ratio * (d1 - d0), 1), '{} age={}s'.format(label, int(max(0, age)))
+        if now < values[0][0]:
+            return None, 'BEFORE_FIRST_ETO'
+        return None, 'AFTER_LAST_ETO'
