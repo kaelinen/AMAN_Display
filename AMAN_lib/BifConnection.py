@@ -90,7 +90,7 @@ class BifConnection(object):
                 bifVersion=self.bifVersion,
                 message=msg)
         if self.client:
-            self.client.send(content.encode(ENCODING))
+            self.client.sendall(content.encode(ENCODING))
        
     def HandleCommunication(self, root):
         ## Extracting the received message for response
