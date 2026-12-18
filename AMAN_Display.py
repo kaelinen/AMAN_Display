@@ -62,6 +62,8 @@ def main():
     
     ### Initial Status directly via connecting to the AMAN Server
     Download().MainLoop(SERVER, PORT)
+    if not initial_download:
+        raise RuntimeError("No initial AMAN download received")
     root = ET.fromstring(initial_download)
     
     ### Process the Initial Status
@@ -75,8 +77,8 @@ def main():
     ### Start sniffing the incoming messages from TRACE / Skyvisu
     try:
         s = socket.socket( socket.AF_PACKET , socket.SOCK_RAW , socket.ntohs(0x0003))
-    except socket.error , msg:
-        print 'Socket could not be created. Error Code : ' + str(msg[0]) + ' Message ' + msg[1]
+    except socket.error as msg:
+        print("Socket could not be created: {}".format(msg))
         sys.exit()
 
     xml_list = []
@@ -90,13 +92,14 @@ def main():
         single_data = sniffer.extract_messages(packet, ports)
 
         if single_data is not None:
-            chunks = single_data.split('\r\n')
+            chunks = single_data.decode('utf-8', 'replace').split('\r\n')
             [xml_list.append(i) for i in chunks if '<' in i]
         
         if xml_list:
             xml_line = sniffer.construct_xml(xml_list)
             
             if xml_line is not None:
+                parsed_ok = False
                 try:
                     root = ET.fromstring(xml_line[1])
 #                    print('[DEBUG] XML Validation Passed')
@@ -104,12 +107,14 @@ def main():
                     process_xml = AMAN_lib.ProcessXmlLine()
                     result_basics = process_xml.extract_basic_message_elements(root, xml_line[0])
                     getattr(process_xml, xml_line[0])(root)
+                    parsed_ok = True
 
                 except ET.ParseError:
                     print('[ERROR] XML Validation Failed')
 
                 xml_list = []
-                main_process(result_basics, systemstatus, commands, sequence, strategy, display_aman, process_xml)
+                if parsed_ok:
+                    main_process(result_basics, systemstatus, commands, sequence, strategy, display_aman, process_xml)
                 
                 
     
