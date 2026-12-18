@@ -1,31 +1,21 @@
-class SequenceEntries():
+class SequenceEntries(object):
+    DESEQUENCED = '12345678901:DESEQUENCED'
+    TERMINATED = '12345678901:TERMINATED'
+
     def __init__(self):
         self.sequence = []
 
     def add_sequence_entry(self, sequence_entry):
-        DESEQUENCED='12345678901:DESEQUENCED'
-        TERMINATED= '12345678901:TERMINATED'
-
-        if len(self.sequence) == 0:
-            [self.sequence.append(entry) for entry in sequence_entry]
-
-        elif len(self.sequence) >= 0:
-            for updated in sequence_entry:
-                if any(True for entry in self.sequence if entry['identifier'] == updated['identifier']):
-                    for index, entry in enumerate(self.sequence):
-                        if entry['identifier'] == updated['identifier']:
-                            self.sequence[index] = updated
-                    
-                elif any(True for entry in self.sequence if entry['identifier'] != updated['identifier']):
-                    self.sequence.append(updated)
-
-            for index, entry in enumerate(self.sequence):
-                if entry['order'] == DESEQUENCED or entry['order'] == TERMINATED:
-                    del self.sequence[index]
+        # Preserve the public list interface and last-update-wins behavior.
+        by_id = {entry['identifier']: entry for entry in self.sequence}
+        for entry in sequence_entry:
+            identifier = entry['identifier']
+            if entry['order'] in (self.DESEQUENCED, self.TERMINATED):
+                by_id.pop(identifier, None)
+            else:
+                by_id[identifier] = entry
+        self.sequence = list(by_id.values())
 
     def get_updated_sequence(self):
-        try:
-            self.sequence.sort(key=lambda x: x['order'], reverse=True)
-            return self.sequence
-        except KeyError:
-            return self.sequence
+        self.sequence.sort(key=lambda x: x['order'], reverse=True)
+        return self.sequence
