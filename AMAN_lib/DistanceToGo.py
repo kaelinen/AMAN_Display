@@ -92,7 +92,8 @@ class DistanceToGo(object):
         self.last_aman_update = {}
 
     def ingest(self, root):
-        message_time = timestamp(root.get('messageTime'))
+        backend = root if root.get('messageTime') else next((node for node in root.iter() if node.tag.split('}')[-1] == 'BackendIf'), None)
+        message_time = timestamp(backend.get('messageTime')) if backend is not None else None
         if message_time is None:
             return
         for flight in root.iter('flight'):
@@ -124,10 +125,35 @@ class DistanceToGo(object):
             if runway and star and len(anchors) >= 2:
                 self.flights[identifier] = (message_time, runway, star, anchors)
 
+    def time_diagnostics(self, identifier, now=None):
+        """UTC reference and anchor timing, independent of route geometry."""
+        if now is None:
+            now = datetime.now(timezone.utc)
+        if now.tzinfo is None:
+            raise ValueError('DTG reference must be timezone-aware')
+        now = now.astimezone(timezone.utc)
+        state = self.flights.get(identifier)
+        result = {'calc_utc': now.isoformat(), 'source_utc': None,
+                  'first_eto_utc': None, 'last_eto_utc': None,
+                  'fix_count': 0, 'delta_first_s': None, 'age_s': None}
+        if state is None:
+            return result
+        updated, runway, star, anchors = state
+        result.update(source_utc=updated.isoformat(),
+                      first_eto_utc=anchors[0][1].isoformat(),
+                      last_eto_utc=anchors[-1][1].isoformat(),
+                      fix_count=len(anchors),
+                      delta_first_s=round((now - anchors[0][1]).total_seconds(), 1),
+                      age_s=round((now - updated).total_seconds(), 1))
+        return result
+
     def estimate(self, identifier, now=None):
         """Return (DTG_NM or None, status); status includes active ETO fix pair."""
         if now is None:
             now = datetime.now(timezone.utc)
+        if now.tzinfo is None:
+            raise ValueError('DTG reference must be timezone-aware')
+        now = now.astimezone(timezone.utc)
         state = self.flights.get(identifier)
         if state is None:
             return None, 'NO_TRAJECTORY'
