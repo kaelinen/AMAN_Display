@@ -1,17 +1,18 @@
-import xml.etree.ElementTree as ET
-import os
-import socket, sys
-from struct import *
-import re
-import AMAN_lib
+"""AMAN Display with diagnostic CAT062 callsign correlation; Python 3.6.8."""
 import argparse
+import os
+import socket
+import sys
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+import AMAN_lib
 from AMAN_lib.ConfigPaths import load_paths, validate_paths
 from AMAN_lib.DistanceToGo import DistanceToGo
-from datetime import datetime, timezone
+from LiveCAT062 import LiveCAT062
+from collections import Counter
 
 SERVER = 'localhost'
 PORT = 25796
-
 initial_download = ''
 
 class Download(AMAN_lib.BifConnection):
@@ -20,145 +21,138 @@ class Download(AMAN_lib.BifConnection):
             globals()['initial_download'] = raw_msg
             self.Disconnect()
             return False
-        
         print('Keep going => ' + root[0][0].tag.split('}')[-1])
         return True
 
-def main_process(result_basics, systemstatus, commands, sequence, strategy, display_aman, process_xml, dtg=None):
-    systemstatus_entry = process_xml.get_systemstatus()
-    command_entry = process_xml.get_commands()
-    sequence_entry = process_xml.get_sequence()
-    separation_entry = process_xml.get_separation()
-    strategy_entry = process_xml.get_strategy()
-    
-    if command_entry:
-        commands.add_commandentries(command_entry)
-    
-    if systemstatus_entry:
-        systemstatus.add_systemstatus(systemstatus_entry)
-    
-    if sequence_entry:
-        sequence.add_sequence_entry(sequence_entry)
-    
-    if strategy_entry:
-        strategy.add_strategy_entry(strategy_entry)
-    
-    if separation_entry:
-        strategy.add_separation_entry(separation_entry)
-
-    render_screen(result_basics, systemstatus, commands, sequence, strategy, display_aman, dtg)
-
-def render_screen(result_basics, systemstatus, commands, sequence, strategy, display_aman, dtg=None):
+def render_screen(basics, systemstatus, commands, sequence, strategy, display, dtg, cat, reference_mode="live", diagnostics=False):
+    entries = sequence.get_updated_sequence()
+    now = datetime.now(timezone.utc)
+    references = {}
+    for e in entries:
+        identifier = e['identifier']
+        state = dtg.flights.get(identifier)
+        references[identifier] = (state[0] if reference_mode == 'message' and state else now)
+    dtg_values = {e['identifier']: dtg.estimate(e['identifier'], references[e['identifier']]) for e in entries}
+    matches = cat.matches(entries) if cat else {}
     os.system('clear')
-    command_entries = commands.get_commandentries()
-    systemstatus_entries = systemstatus.get_systemstatus()
-    sequence_entries = sequence.get_updated_sequence()
-    strategy_entries = strategy.get_strategy()
-    separation_entries = strategy.get_separation()
+    display.display_screen(basics, systemstatus.get_systemstatus(),
+                           commands.get_commandentries(), entries,
+                           strategy.get_strategy(), strategy.get_separation(),
+                           dtg_values, matches)
+    if diagnostics:
+        print('DTG reference={} (live=system UTC; message=last stored Osyris message UTC)'.format(reference_mode))
+        print('{:<10} {:<20} {:<20} {:<20} {:<20} {:>4} {:>9} {:>8}  {}'.format('CALLSIGN', 'CALC_UTC', 'SOURCE_UTC', 'FIRST_ETO', 'LAST_ETO', 'FIX', 'DELTA_S', 'AGE_S', 'STATUS'))
+        for e in entries:
+            ident = e['identifier']
+            info = dtg.time_diagnostics(ident, references[ident])
+            fmt = lambda value: value[11:19] if value else '-'
+            print('{:<10} {:<20} {:<20} {:<20} {:<20} {:>4} {:>9} {:>8}  {}'.format(
+                e.get('callsign', e.get('callSign', '?')), info['calc_utc'],
+                info['source_utc'] or '-', info['first_eto_utc'] or '-',
+                info['last_eto_utc'] or '-', info['fix_count'],
+                str(info['delta_first_s']) if info['delta_first_s'] is not None else '-',
+                str(info['age_s']) if info['age_s'] is not None else '-', dtg_values[ident][1]))
+    if cat:
+        counts = Counter(m['status'] for m in matches.values())
+        print('CAT062: UDP={} errors={} matches={} statuses={}'.format(cat.received, cat.errors, counts.get('MATCHED', 0), dict(counts)))
 
-    dtg_values = {}
-    if dtg is not None:
-        now = datetime.now(timezone.utc)
-        for entry in sequence_entries:
-            dtg_values[entry["identifier"]] = dtg.estimate(entry["identifier"], now)
-    display_aman.display_screen(result_basics, systemstatus_entries, command_entries, sequence_entries, strategy_entries, separation_entries, dtg_values)
+def main_process(basics, systemstatus, commands, sequence, strategy, display, process_xml, dtg, cat, reference_mode="live", diagnostics=False):
+    data = process_xml.get_systemstatus()
+    if data: systemstatus.add_systemstatus(data)
+    data = process_xml.get_commands()
+    if data: commands.add_commandentries(data)
+    data = process_xml.get_sequence()
+    if data: sequence.add_sequence_entry(data)
+    data = process_xml.get_strategy()
+    if data: strategy.add_strategy_entry(data)
+    data = process_xml.get_separation()
+    if data: strategy.add_separation_entry(data)
+    render_screen(basics, systemstatus, commands, sequence, strategy, display, dtg, cat, reference_mode, diagnostics)
 
 def main():
-    parser = argparse.ArgumentParser(description="AMAN sequence display")
-    parser.add_argument("--config", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "app_config.ini"), help="INI file containing external adaptation paths")
-    parser.add_argument("--check-config", action="store_true", help="Validate adaptation file paths and exit")
+    parser = argparse.ArgumentParser(description='AMAN sequence display with CAT062 correlation')
+    parser.add_argument('--config', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'app_config.ini'))
+    parser.add_argument('--check-config', action='store_true')
+    parser.add_argument('--cat062-group', default='239.193.28.3')
+    parser.add_argument('--cat062-port', type=int, default=6935)
+    parser.add_argument('--cat062-interface', default='0.0.0.0')
+    parser.add_argument('--cat062-offset', type=int, default=4)
+    parser.add_argument('--no-cat062', action='store_true')
+    parser.add_argument('--dtg-reference', choices=('live', 'message'), default='live',
+                        help='live: system UTC; message: stored Osyris message UTC (diagnostic/replay)')
+    parser.add_argument('--dtg-diagnostics', action='store_true',
+                        help='show per-flight UTC anchors and timing differences')
     args = parser.parse_args()
-    if args.check_config:
-        try:
-            paths = load_paths(args.config)
-            problems = validate_paths(paths)
-        except ValueError as exc:
-            parser.error(str(exc))
-        if problems:
-            parser.error("; ".join(problems))
-        for name in sorted(paths):
-            print("{}: {}".format(name, paths[name]))
-        return
     try:
         paths = load_paths(args.config)
-        errors = validate_paths(paths)
-        if errors:
-            parser.error("; ".join(errors))
+        problems = validate_paths(paths)
+        if problems: parser.error('; '.join(problems))
+        if args.check_config:
+            for key in sorted(paths): print('{}: {}'.format(key, paths[key]))
+            return
         dtg = DistanceToGo(paths)
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
-
-    ### Create basic Objects for AMAN Display and Sequence prior While Loops
     systemstatus = AMAN_lib.SystemStatus()
     commands = AMAN_lib.CommandEntries()
     sequence = AMAN_lib.SequenceEntries()
     strategy = AMAN_lib.StrategyEntries()
-    display_aman = AMAN_lib.DisplayAMAN()
-    
-    ### Initial Status directly via connecting to the AMAN Server
+    display = AMAN_lib.DisplayAMAN()
     Download().MainLoop(SERVER, PORT)
-    if not initial_download:
-        raise RuntimeError("No initial AMAN download received")
+    if not initial_download: raise RuntimeError('No initial AMAN download received')
     root = ET.fromstring(initial_download)
-    
-    ### Process the Initial Status
     process_xml = AMAN_lib.ProcessXmlLine()
-    result_basics = process_xml.extract_basic_message_elements(root, 'aman_output')
-    getattr(process_xml, 'aman_output')(root)
+    basics = process_xml.extract_basic_message_elements(root, 'aman_output')
+    process_xml.aman_output(root)
     dtg.ingest(root)
-    
-    ### Start Processing the Main sequence
-    main_process(result_basics, systemstatus, commands, sequence, strategy, display_aman, process_xml)
-
-    ### Start sniffing the incoming messages from TRACE / Skyvisu
-    try:
-        s = socket.socket( socket.AF_PACKET , socket.SOCK_RAW , socket.ntohs(0x0003))
-    except socket.error as msg:
-        print("Socket could not be created: {}".format(msg))
-        sys.exit()
-
-    s.settimeout(1.0)
-    xml_list = []
-    ports = (51003, 29003)   
-
-    #### Create Objects and Port Sniffer
-    sniffer = AMAN_lib.Port_Sniffer()
-    
-    while True:
+    dtg_diag = {'messages': 1, 'flights': 0, 'anchors': 0, 'stored': len(dtg.flights)}
+    cat = None
+    if not args.no_cat062:
         try:
-            packet = s.recvfrom(65565)
-        except socket.timeout:
-            render_screen(result_basics, systemstatus, commands, sequence, strategy, display_aman, dtg)
-            continue
-        single_data = sniffer.extract_messages(packet, ports)
+            cat = LiveCAT062(args.cat062_group, args.cat062_port,
+                             args.cat062_interface, args.cat062_offset)
+        except OSError as exc:
+            print('[WARN] CAT062 unavailable: {}'.format(exc), file=sys.stderr)
+    main_process(basics, systemstatus, commands, sequence, strategy, display, process_xml, dtg, cat, args.dtg_reference, args.dtg_diagnostics)
+    sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.ntohs(0x0003))
+    sock.settimeout(1.0)
+    sniffer = AMAN_lib.Port_Sniffer()
+    fragments = []
+    try:
+        while True:
+            try:
+                packet = sock.recvfrom(65565)
+            except socket.timeout:
+                render_screen(basics, systemstatus, commands, sequence, strategy, display, dtg, cat, args.dtg_reference, args.dtg_diagnostics)
+                continue
+            data = sniffer.extract_messages(packet, (51003, 29003))
+            if data is not None:
+                fragments.extend(x for x in data.decode('utf-8', 'replace').split('\r\n') if '<' in x)
+            if fragments:
+                message = sniffer.construct_xml(fragments)
+                if message is not None:
+                    fragments = []
+                    try:
+                        root = ET.fromstring(message[1])
+                        process_xml = AMAN_lib.ProcessXmlLine()
+                        basics = process_xml.extract_basic_message_elements(root, message[0])
+                        getattr(process_xml, message[0])(root)
+                        if message[0] == 'aman_output':
+                            dtg_diag['messages'] += 1
+                            dtg_diag['flights'] += sum(1 for _ in root.iter('flight'))
+                            dtg_diag['anchors'] += sum(1 for fix in root.iter('sequenceFix')
+                                                       if fix.find('./eto/{http://www.orthogon.com/osyris/backendInterface/base}time') is not None)
+                            dtg.ingest(root)
+                            dtg_diag['stored'] = len(dtg.flights)
+                    except (ET.ParseError, AttributeError, ValueError) as exc:
+                        print('[WARN] AMAN message rejected: {}'.format(exc), file=sys.stderr)
+                        continue
+                    main_process(basics, systemstatus, commands, sequence, strategy, display, process_xml, dtg, cat, args.dtg_reference, args.dtg_diagnostics)
+                    if dtg_diag['messages'] % 50 == 0:
+                        print('DTG diagnostic: {}'.format(dtg_diag), file=sys.stderr)
+    finally:
+        sock.close()
+        if cat: cat.close()
 
-        if single_data is not None:
-            chunks = single_data.decode('utf-8', 'replace').split('\r\n')
-            [xml_list.append(i) for i in chunks if '<' in i]
-        
-        if xml_list:
-            xml_line = sniffer.construct_xml(xml_list)
-            
-            if xml_line is not None:
-                parsed_ok = False
-                try:
-                    root = ET.fromstring(xml_line[1])
-#                    print('[DEBUG] XML Validation Passed')
-                    
-                    process_xml = AMAN_lib.ProcessXmlLine()
-                    result_basics = process_xml.extract_basic_message_elements(root, xml_line[0])
-                    getattr(process_xml, xml_line[0])(root)
-                    dtg.ingest(root) if xml_line[0] == "aman_output" else None
-                    parsed_ok = True
-
-                except ET.ParseError:
-                    print('[ERROR] XML Validation Failed')
-
-                xml_list = []
-                if parsed_ok:
-                    main_process(result_basics, systemstatus, commands, sequence, strategy, display_aman, process_xml, dtg)
-                
-                
-    
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()
