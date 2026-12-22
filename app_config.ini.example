@@ -1,0 +1,6 @@
+# Edit these paths to match the target Linux server.
+# Absolute paths are recommended; relative paths resolve from this INI file.
+[adaptation_paths]
+star = /path/to/star.cfg
+arrival_routes = /path/to/app_routes_common.cfg
+navpoints = /path/to/navpoints.dat

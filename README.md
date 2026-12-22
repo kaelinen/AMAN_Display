@@ -1,43 +1,37 @@
-# AMAN Display migration for Linux Python 3.6.8
+# LSZH AMAN Display - working historical track-mile baseline
 
-## Changes
-- Python 2 exception/print syntax migrated in `AMAN_Display.py`.
-- TCP payload bytes decoded before the legacy SOAP text-framing step.
-- Invalid XML no longer triggers reuse of the previous parsed message in `main_process`.
-- `BifConnection.SendToBif` uses `sendall` rather than `send`.
-- `ProcessXmlLine` uses explicit `is not None` for termination elements.
-- `SequenceEntries` now handles insert/update/removal by identifier without skipping adjacent removals.
-- Package layout uses `AMAN_lib/__init__.py`.
+## Snapshot and scope
+This package preserves the source code corresponding to the user's successful live CAT062 / AMAN / historical nearest-neighbour demonstration (22 Dec 2026). No prediction logic or matching thresholds have been changed for this package. The supplied files are a reconstruction from the previously delivered versions, not a byte-for-byte copy of the user's Windows deployment. Back up the working installation before testing this package.
 
-## Offline tests
-Copy your original `BACKENDIF-0_2026-12-15-09-45-00_1468735.log.xml` next to the tests (not included in ZIP). Run:
+Observed live example: CAT062 UDP=2575, errors=0, MATCHED=7, HIST_EST predictions=7. Holdout baseline: 347 historical sessions, 184589 samples; MAE 4.26 NM, P90 10.90 NM, coverage 96.5% on held-out samples.
 
-    python3.6 -m unittest -v test_aman_py36
+## Files
+- AMAN_Display_TrackMiles.py: entry point and CLI
+- AMAN_lib/: required AMAN XML, sequence, status, display, config, distance modules
+- LiveCAT062.py, TrackCorrelator.py, cat062_decoder.py: surveillance receiver and matching
+- HistoricalLiveTrackMiles.py, HistoricalTrackMilePredictor.py: historical baseline
+- TrackMiles.py: original nominal-route fallback when --trackmile-db is omitted
+- app_config.ini.example: example only; adapt to your actual configuration paths
+- MANIFEST_SHA256.txt: file checksums
 
-No third-party packages needed. Tested on Python 3.12 (12 tests pass) and syntax checked using Python 3.6 grammar. **Not executed on a Python 3.6.8 interpreter or against live AMAN.**
+## External files NOT included
+- Your actual `lszh_trajectories.sqlite` containing 347 historical estimated-track-mile sessions and 184589 samples. The small SQLite file from the development environment is not your actual training database and has deliberately NOT been bundled. Back up the database separately.
+- Your real app_config.ini and three site-specific navigation/configuration files (`star.cfg.txt`, `app_routes_common.cfg.txt`, `navpoints.dat.txt`) with their existing server locations. Preserve your own working files and paths.
+- Any local secrets or credentials. None are bundled.
 
-## Known limitations
-- Raw `AF_PACKET` capture needs Linux and appropriate permissions (usually CAP_NET_RAW).
-- Existing packet sniffer does not reassemble TCP streams by sequence number. Packet loss, fragmentation, retransmission, and multiple simultaneous connections can still lead to missing/incorrect XML.
-- Initial download and live packet capture are not synchronized.
-- Snapshot-vs-delta semantics and timestamp ordering are not verified against the AMAN interface contract.
-- Existing display calls `clear` for every update and assumes timestamp strings.
-- Do not deploy to an operational environment without staging validation, sample traffic replay, and review of the actual AMAN BIF schema.
+## Restore / run on Windows
+1. Make a complete backup of the CURRENT WORKING application folder and `lszh_trajectories.sqlite` before copying files.
+2. Extract into a NEW directory (not over the working baseline).
+3. Copy your working `app_config.ini` into the new directory. If needed, use app_config.ini.example as a reference and update the three paths. Do not blindly overwrite the working config.
+4. Keep your full historical SQLite database in its existing location.
+5. Run with Python 3.6.8 or your proven Windows Python runtime:
 
-## External adaptation paths (preparation for DTG)
-Edit `app_config.ini` to point to the three files in their respective Linux folders. No files need to be copied into the application directory.
+   py -u AMAN_Display_TrackMiles.py --config "app_config.ini" --cat062-group 239.193.28.3 --cat062-port 6935 --cat062-interface 0.0.0.0 --cat062-offset 4 --dtg-reference live --trackmile-db "C:\tmp\LSZH Excel Track Importer\lszh_trajectories.sqlite"
 
-    [adaptation_paths]
-    star = /path/to/star.cfg
-    arrival_routes = /path/to/app_routes_common.cfg
-    navpoints = /path/to/navpoints.dat
+6. Verify CAT062 errors=0, matched aircraft and `HIST_EST k=10` in `DTG_TRACK`. `DTG_PRED` remains independent. Do not run two multicast listeners concurrently on the same machine without checking socket behaviour.
 
-Check paths without connecting to AMAN:
+## Notes
+The model loads SQLite read-only at startup. `HIST_EST` means estimated distance to a threshold-proximity surveillance endpoint, not verified touchdown. A matched CAT062 observation and a runway are required. The holdout accuracy does not establish live operational accuracy. This is a non-operational research prototype.
 
-    python3.6 AMAN_Display.py --check-config
-
-Or use a different INI file:
-
-    python3.6 AMAN_Display.py --config /path/to/my_config.ini --check-config
-
-Paths can be absolute, relative to the INI file, or use environment variables. This prepares the DTG extension; the existing live display does not read the adaptation files yet, so its behavior is unchanged.
+## Reproducibility
+Compare SHA256 checksums in MANIFEST_SHA256.txt after extraction. For an exact backup of the already running installation, archive the original Windows directory and database separately; this package cannot capture local modifications that were never uploaded.
