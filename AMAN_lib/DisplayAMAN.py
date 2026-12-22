@@ -1,100 +1,59 @@
-class DisplayAMAN():
-    def __init__(self):
-        pass
-        
-    def display_screen(self, result_basics, systemstatus_entries, command_entries, sequence_entries, strategy_entries, separation_entries, dtg_values=None):
+"""Terminal presentation for AMAN with CAT062 match diagnostics."""
+class DisplayAMAN(object):
+    def display_screen(self, basics, statuses, commands, sequences, strategies, separations,
+                       dtg_values=None, cat_matches=None, track_values=None):
         dtg_values = dtg_values or {}
-        print(result_basics)
-
-        # Print System Status
-        print("{:<20} | {:<20}".format('Name', 'Status'))
-        print(''.join('-' for x in range(1,141)))
-        
-        # Print empty Entries if no Status Entries are available
-        if not systemstatus_entries:
-            for i in range(1, 6):
-                print("{:<20} | {:<20}".format('', ''))
-        for line in systemstatus_entries:
-            print("{:<20} | {:<20}".format(line['name'], line['status']))
-
-       # Print Commands 
-        print(''.join('-' for x in range(1,141)))
-        print("{:<12} | {:<10} | {:<36} | {:<36} |".format('Message Time', 'RequestId', 'Command', 'Attributes'))
-        print(''.join('-' for x in range(1,141)))
-        
-        for i in range(0, 10-len(command_entries[-10:])):
-            print("{:<12} | {:<10} | {:<36} | {:<36} |".format('', '', '', ''))
-
-        # Print empty Entries if no commands are given yet
-        # Whenever an Entry is received, the lines will be lower
-        # only the last 10 commands are printed
-        for line in command_entries[-10:]:
-            print("{:<12} | {:<10} | {:<36} | {:<36} |".format(line['Message Time'][11:19], line['RequestId'], line['Command'], line['Attributes']))
-
-        # Print Sequence Entries (first X Entries)
-        print(''.join('-' for x in range(1,141)))
-        print("{:<8} | {:<3} | {:<5} | {:<8} | {:<12} | {:<17}  | {:<20}  | {:<7} | {:<5} | {:<8} | {:<8} | {:<8} |".format(
-            'TTO_RWY', 
-            'RWY', 
-            'SeqNr', 
-            'Callsign', 
-            'Identifier',
-            'Frozen',
-            'Quality',
-            'Dist',
-            'IAF',
-            'TTO_IAF',
-            'ETO_IAF',
-            'MAN_RWY_TIME'
-            ))
-        print(''.join('-' for x in range(1,141)))
-
-        ## Stelle NUR die ersten 20 (in der Liste die letzten 20ig) Werte dar (bereits vorher sortier)
-        print('DTG_PRED [NM] / status shown at right of each flight row')
-        for line in sequence_entries[-50:]:
-            print("{:<8} | {:<3} | {:<5} | {:<8} | {:<12} | {:<17}  | {:<20}  | {:<7} | {:<5} | {:<8} | {:<8} | {:<8} |".format(
-                line['order'][11:19], 
-                line['runway'], 
-                line['sequence_number'], 
-                line['callsign'], 
-                line['identifier'],
-                line['frozen_status'],
-                line['quality_stage'],
-                line['distance'],
-                line['iaf'],
-                line['tto_iaf'][11:19],
-                line['eto_iaf'][11:19],
-                line['man_rwy_time'][11:19]
-                ) + ' | DTG_PRED: {}'.format(
-                    ('{:.1f} NM'.format(dtg_values[line['identifier']][0]) if dtg_values.get(line['identifier'], (None,))[0] is not None else 'N/A (' + dtg_values.get(line['identifier'], (None, 'NO_DATA'))[1] + ')')
-                ))
-
-        ## Print Airport Strategy Changes:
-        print(''.join('-' for x in range(1,141)))
-        print("{:<12} | {:<10} | {:<36} |".format('AirportStrategyChanges', 'RWY', 'Zeit'))
-        print(''.join('-' for x in range(1,141)))
-     
-        for line in strategy_entries:
-            print("{:<8} | {:<8} | {:<8} | {:<8} | {:<22} | {:<22}  |".format(
-                line['rwy_start_time'][11:19], 
-                line['rwy_end_time'][11:19], 
-                line['farp_start_time'][11:19], 
-                line['farp_end_time'][11:19], 
-                line['strategyname'],
-                line['strategyvalue']
-                ))
-
-
-        ## Print Airport Strategy Changes:
-        print(''.join('-' for x in range(1,141)))
-        print("{:<12} | {:<10} | {:<36} |".format('Separation', 'RWY', 'Zeit'))
-        print(''.join('-' for x in range(1,141)))
-        
-        for line in separation_entries:
-            print("{:<8} | {:<8} | {:<22} | {:<22} | {:<22} |".format(
-                line['rwy_start_time'][11:19], 
-                line['rwy_end_time'][11:19],
-                line['strategyname'],
-                line['strategyvalue'],
-                line['distance']
-                ))
+        cat_matches = cat_matches or {}
+        track_values = track_values or {}
+        print(basics)
+        print('Name                 | Status')
+        print('-' * 140)
+        for e in statuses:
+            print('{:<20} | {}'.format(e['name'], e['status']))
+        print('-' * 140)
+        print('Message Time | RequestId | Command | Attributes')
+        for e in commands[-10:]:
+            print('{} | {} | {} | {}'.format(e['Message Time'][11:19], e['RequestId'], e['Command'], e['Attributes']))
+        print('-' * 140)
+        columns = [('TTO',8),('RWY',3),('SEQ',3),('CALLSIGN',8),('IDENTIFIER',13),
+                   ('FROZEN',17),('QUALITY',20),('DIST',5),('IAF',6),('TTO_IAF',8),
+                   ('ETO_IAF',8),('DTG_PRED',24),('DTG_TRACK',24),('CAT062',11),('MATCH',18),
+                   ('LAT',10),('LON',11),('GS_KT',6),('HDG',6),('AGE_S',6)]
+        def fmt(values):
+            return ' | '.join(('{:<%d}' % width).format(str(value)[:width])
+                              for value, (_, width) in zip(values, columns))
+        print(fmt([name for name, _ in columns]))
+        print('-' * (sum(width for _, width in columns) + 3 * (len(columns)-1)))
+        for e in sequences[-50:]:
+            identifier = e['identifier']
+            dtg = dtg_values.get(identifier, (None, 'NO_DATA'))
+            dtg_text = '{:.1f} {}'.format(dtg[0], dtg[1]) if dtg[0] is not None else 'N/A {}'.format(dtg[1])
+            track_dtg = track_values.get(identifier, (None, 'NO_DATA'))
+            track_dtg_text = '{:.1f} {}'.format(track_dtg[0], track_dtg[1]) if track_dtg[0] is not None else 'N/A {}'.format(track_dtg[1])
+            match = cat_matches.get(identifier, {'status':'CAT062_OFF','track_key':None,'track':None})
+            key = match.get('track_key')
+            t = match.get('track') or {}
+            track_text = '{}/{}/{}'.format(*key) if key else '-'
+            def number(field, digits):
+                try: return ('{:.' + str(digits) + 'f}').format(float(t[field]))
+                except (KeyError, ValueError, TypeError): return '-'
+            age = '-'
+            if t.get('event_time'):
+                from datetime import datetime, timezone
+                age = '{:.1f}'.format((datetime.now(timezone.utc) - t['event_time']).total_seconds())
+            values = [e['order'][11:19], e['runway'], e['sequence_number'], e['callsign'], identifier,
+                      e['frozen_status'], e['quality_stage'], e['distance'], e['iaf'],
+                      e['tto_iaf'][11:19], e['eto_iaf'][11:19], dtg_text, track_dtg_text, track_text,
+                      match['status'], number('lat',5), number('lon',5),
+                      number('groundspeed_kt',1), number('heading_deg',1), age]
+            print(fmt(values))
+        print('-' * 140)
+        print('AirportStrategyChanges')
+        for e in strategies:
+            print('{} | {} | {} | {} | {} | {}'.format(e['rwy_start_time'][11:19], e['rwy_end_time'][11:19],
+                  e['farp_start_time'][11:19], e['farp_end_time'][11:19], e['strategyname'], e['strategyvalue']))
+        print('-' * 140)
+        print('Separation')
+        for e in separations:
+            print('{} | {} | {} | {} | {}'.format(e['rwy_start_time'][11:19], e['rwy_end_time'][11:19],
+                  e['strategyname'], e['strategyvalue'], e['distance']))
